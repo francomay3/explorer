@@ -274,6 +274,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
+    /// Puts the full path of the acted-on items (or the open folder, on empty space) on the clipboard.
+    @objc func copyPath(_ sender: Any?) {
+        var urls = actedURLs()
+        if urls.isEmpty { urls = [store.snapshot.url] }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(urls.map(\.path).joined(separator: "\n"), forType: .string)
+    }
+
     @objc func compressSelection(_ sender: Any?) {
         let urls = actedURLs()
         guard !urls.isEmpty, archiveJobs == 0 else { return }
@@ -1170,6 +1179,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
             }
             menu.addItem(contextItem(L10n.getInfo, #selector(getInfo(_:)), ""))
             menu.addItem(contextItem(L10n.showInFinder, #selector(showInFinder(_:)), ""))
+            menu.addItem(contextItem(L10n.copyPath, #selector(copyPath(_:)), ""))
             if let urls = contextURLs, urls.count == 1, Volumes.isEjectable(urls[0]) {
                 menu.addItem(contextItem(L10n.eject, #selector(ejectSelection(_:)), ""))
             }
@@ -1186,6 +1196,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
             menu.addItem(.separator())
             menu.addItem(contextItem(L10n.openShell, #selector(openShell(_:)), ""))
             menu.addItem(contextItem(L10n.getInfo, #selector(getInfo(_:)), ""))
+            menu.addItem(contextItem(L10n.copyFolderPath, #selector(copyPath(_:)), ""))
         }
     }
 

@@ -21,6 +21,8 @@ enum L10n {
     static let confirmTrashOne = NSLocalizedString("Move “%@” to the Trash?", comment: "")
     static let confirmTrashMany = NSLocalizedString("Move %d items to the Trash?", comment: "")
     static let showInFinder = NSLocalizedString("Show in Finder", comment: "")
+    static let copyPath = NSLocalizedString("Copy Path", comment: "")
+    static let copyFolderPath = NSLocalizedString("Copy Folder Path", comment: "")
     static let refresh = NSLocalizedString("Refresh", comment: "")
     static let showHidden = NSLocalizedString("Show Hidden Files", comment: "")
     static let file = NSLocalizedString("File", comment: "Menu title")

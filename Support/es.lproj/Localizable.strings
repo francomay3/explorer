@@ -6,6 +6,8 @@
 "Rename" = "Renombrar";
 "Move to Trash" = "Mover a la Papelera";
 "Show in Finder" = "Mostrar en el Finder";
+"Copy Path" = "Copiar ruta";
+"Copy Folder Path" = "Copiar ruta de la carpeta";
 "Refresh" = "Actualizar";
 "Show Hidden Files" = "Mostrar archivos ocultos";
 "File" = "Archivo";
