@@ -70,7 +70,8 @@ public enum FileActions {
         return destination.standardized
     }
 
-    /// Copies into `directory`. A name that is already there becomes `name (1)`, then `name (2)`.
+    /// Copies into `directory`. A name that is already there becomes `name (2)`, then `name (3)`.
+    /// A file keeps its last extension after the number: `mom.jpg` becomes `mom (2).jpg`.
     /// The returned URLs are the copies, in the same order as `urls`.
     @discardableResult
     public static func duplicate(_ urls: [URL], to directory: URL) throws -> [URL] {
@@ -86,7 +87,12 @@ public enum FileActions {
         var reserved = Set<String>()
         var plan: [(URL, URL)] = []
         for url in urls {
-            let name = availableName(url.lastPathComponent, in: destination, reserved: reserved)
+            let name = availableName(
+                url.lastPathComponent,
+                in: destination,
+                reserved: reserved,
+                keepsExtension: itemKeepsExtension(url)
+            )
             reserved.insert(name)
             plan.append((url, destination.appendingPathComponent(name)))
         }
@@ -98,19 +104,37 @@ public enum FileActions {
         return created
     }
 
-    /// `note.txt` stays `note.txt` when the folder is free, otherwise `note.txt (1)`.
-    static func availableName(_ original: String, in directory: URL, reserved: Set<String>) -> String {
+    /// `mom.jpg` stays `mom.jpg` when the folder is free, otherwise `mom (2).jpg`.
+    /// A folder, or a name with no extension, takes the number at the end: `Photos (2)`.
+    static func availableName(
+        _ original: String,
+        in directory: URL,
+        reserved: Set<String>,
+        keepsExtension: Bool
+    ) -> String {
         func taken(_ name: String) -> Bool {
             reserved.contains(name) || FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
         }
         if !taken(original) { return original }
-        var number = 1
+        let file = original as NSString
+        let ext = keepsExtension ? file.pathExtension : ""
+        let stem = ext.isEmpty ? original : file.deletingPathExtension
+        var number = 2
         while number < 1000 {
-            let candidate = "\(original) (\(number))"
+            let candidate = ext.isEmpty ? "\(stem) (\(number))" : "\(stem) (\(number)).\(ext)"
             if !taken(candidate) { return candidate }
             number += 1
         }
-        return "\(original) (\(number))"
+        return ext.isEmpty ? "\(stem) (\(number))" : "\(stem) (\(number)).\(ext)"
+    }
+
+    /// Files keep the last extension. A folder does not, even when its name contains a dot.
+    private static func itemKeepsExtension(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+            return false
+        }
+        return true
     }
 
     private static func isWritableFolder(_ url: URL) -> Bool {
