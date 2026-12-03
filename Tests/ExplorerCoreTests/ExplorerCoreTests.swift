@@ -32,6 +32,7 @@ enum ExplorerCoreTests {
             ("sort by new columns", testSortByExtensionAndPermissions),
             ("sort by media", testSortByMediaDetails),
             ("scan fills file details", testScanFillsTheFileDetails),
+            ("preview cache", testPreviewCacheDropsABitmapWhenTheFileChanges),
             ("archive names", testArchiveNamesAndPlacement),
             ("zip round trip", testZipRoundTrip),
             ("rar decompress", testRarDecompress),
@@ -733,6 +734,40 @@ private func testRarDecompress() throws {
     } catch ArchiveError.rarUnavailable {
         return
     }
+}
+
+private final class CachedPreview: NSObject {
+    let name: String
+    init(_ name: String) { self.name = name }
+}
+
+private func testPreviewCacheDropsABitmapWhenTheFileChanges() throws {
+    let directory = try makeTemp()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("photo.jpg")
+    try Data("red".utf8).write(to: file)
+    let before = try unwrap(PreviewStamp.read(file), "stamp of the original file")
+    let cache = PreviewCache<CachedPreview>()
+    cache.store(CachedPreview("old"), for: file, maxPixel: 1600, stamp: before)
+
+    let cached = cache.imageIfCurrent(for: file, maxPixel: 1600)
+    try expectEqual(cached?.name, "old", "an unchanged file reuses its preview")
+    try expect(cache.imageIfCurrent(for: file, maxPixel: 128) == nil, "a thumbnail is cached apart from the preview")
+
+    try Data("blue-pixels".utf8).write(to: file)
+    let after = try unwrap(PreviewStamp.read(file), "stamp after the save")
+    try expect(before != after, "the save changes the file stamp")
+    try expect(cache.image(for: file, maxPixel: 1600, stamp: after) == nil, "a path-only cache would still return the old bitmap")
+    try expect(cache.imageIfCurrent(for: file, maxPixel: 1600) == nil, "the preview follows the file now on disk")
+
+    cache.storeIfUnchanged(CachedPreview("stale"), for: file, maxPixel: 1600, stamp: before)
+    try expect(cache.imageIfCurrent(for: file, maxPixel: 1600) == nil, "a decode that started before the save is not kept")
+
+    cache.store(CachedPreview("new"), for: file, maxPixel: 1600, stamp: after)
+    try expectEqual(cache.imageIfCurrent(for: file, maxPixel: 1600)?.name, "new", "the saved file is cached under its new stamp")
+
+    cache.invalidate(file)
+    try expect(cache.imageIfCurrent(for: file, maxPixel: 1600) == nil, "invalidating drops the bitmap even when the stamp is unchanged")
 }
 
 private func makeTemp() throws -> URL {

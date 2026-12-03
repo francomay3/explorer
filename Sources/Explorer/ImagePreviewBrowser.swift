@@ -13,6 +13,11 @@ final class ImagePreviewBrowser: NSObject, NSCollectionViewDataSource, NSCollect
     var onCommitRename: ((FileItem, String) -> Void)?
     var onContextTarget: ((FileItem?) -> Void)?
 
+    var onFileContentsChanged: ((URL) -> Void)?
+
+    private let fileWatcher = FileContentWatcher()
+    /// Stamp of the file on screen. A save that does not change it is ignored, so a reload cannot watch itself forever.
+    private var displayedStamp: PreviewStamp?
     private var items: [FileItem] = []
     private var stageToken = 0
     private var focusedIndex: Int?
@@ -23,6 +28,9 @@ final class ImagePreviewBrowser: NSObject, NSCollectionViewDataSource, NSCollect
 
     override init() {
         super.init()
+        fileWatcher.onChange = { [weak self] in
+            self?.reloadAfterContentsChanged()
+        }
         let layout = NSCollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
         layout.itemSize = NSSize(width: 112, height: 100)
@@ -252,11 +260,38 @@ final class ImagePreviewBrowser: NSObject, NSCollectionViewDataSource, NSCollect
         onSelectionChange?()
     }
 
+    /// The file on screen was saved. Drop its cached bitmap and load the bytes that are on disk now.
+    private func reloadAfterContentsChanged() {
+        guard view.overlayLabel.isHidden, let item = focusedItem(), !item.opensAsFolder else { return }
+        let stamp = PreviewStamp.read(item.url)
+        guard stamp != displayedStamp else { return }
+        fileWatcher.restart()
+        Thumbnails.invalidate(item.url)
+        loadStage()
+        refreshStripThumbnail(item)
+        onFileContentsChanged?(item.url)
+    }
+
+    private func refreshStripThumbnail(_ item: FileItem) {
+        guard let index = items.firstIndex(where: { Paths.same($0.url, item.url) }),
+              let strip = view.collection.item(at: IndexPath(item: index, section: 0)) as? StripCollectionItem else { return }
+        strip.refreshThumbnail(item)
+    }
+
     private func loadStage() {
         guard view.overlayLabel.isHidden else { return }
         guard let item = focusedItem() else {
+            fileWatcher.stop()
+            displayedStamp = nil
             clearStage()
             return
+        }
+        if item.opensAsFolder {
+            fileWatcher.stop()
+            displayedStamp = nil
+        } else {
+            fileWatcher.watch(item.url)
+            displayedStamp = PreviewStamp.read(item.url)
         }
         view.nameLabel.stringValue = item.displayName
         // A reload of the same folder must not restart the video that is on screen.
@@ -667,6 +702,12 @@ final class StripCollectionItem: NSCollectionViewItem {
         iconView.toolTip = item.displayName
         iconView.unregisterDraggedTypes()
         nameField.unregisterDraggedTypes()
+        refreshThumbnail(item)
+    }
+
+    /// Loads the thumbnail again without putting the generic icon back first.
+    func refreshThumbnail(_ item: FileItem) {
+        guard representedPath == item.url.path else { return }
         guard let provider = FilePreviews.provider(for: item) else { return }
         let path = item.url.path
         provider.loadThumbnail(item, maxPixel: 240) { [weak self] image in

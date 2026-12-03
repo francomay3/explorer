@@ -60,6 +60,9 @@ final class ContentPane: NSObject {
         preview.onDelete = { [weak self] in self?.onDelete?() }
         preview.onCommitRename = { [weak self] item, name in self?.onCommitRename?(item, name) }
         preview.onContextTarget = { [weak self] item in self?.onContextTarget?(item) }
+        preview.onFileContentsChanged = { [weak self] url in
+            self?.icons.reloadThumbnail(for: url)
+        }
         details.onVisibleFoldersChange = { [weak self] in
             self?.reportVisibleFolders()
         }
