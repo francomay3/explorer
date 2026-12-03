@@ -289,6 +289,13 @@ final class IconBrowser: NSObject, NSCollectionViewDataSource, NSCollectionViewD
         layoutContents()
     }
 
+    /// The file's bytes changed. The cell already on screen must not keep the previous thumbnail.
+    func reloadThumbnail(for url: URL) {
+        guard let index = items.firstIndex(where: { Paths.same($0.url, url) }),
+              let icon = collection.item(at: IndexPath(item: index, section: 0)) as? IconCollectionItem else { return }
+        icon.refreshThumbnail(items[index])
+    }
+
     func applySelection(paths: Set<String>, focused: String?, reveal: Bool) {
         var indexPaths = Set<IndexPath>()
         var focus: Int?
@@ -575,6 +582,12 @@ final class IconCollectionItem: NSCollectionViewItem {
         iconView.image = Icons.file(item.url, pointSize: 64)
         iconView.unregisterDraggedTypes()
         nameField.unregisterDraggedTypes()
+        refreshThumbnail(item)
+    }
+
+    /// Loads the thumbnail again without putting the generic icon back first.
+    func refreshThumbnail(_ item: FileItem) {
+        guard representedPath == item.url.path else { return }
         guard let provider = FilePreviews.provider(for: item) else { return }
         let path = item.url.path
         provider.loadThumbnail(item, maxPixel: 128) { [weak self] image in
