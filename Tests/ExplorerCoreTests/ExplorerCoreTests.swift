@@ -20,6 +20,7 @@ enum ExplorerCoreTests {
             ("up selects the folder left", testUpFocusesTheFolderJustLeft),
             ("move into a folder", testMoveRefusesToEnterItselfAndMovesAFile),
             ("copy appends a number", testCopyAppendsANumberAndRefusesItself),
+            ("copy keeps the extension", testCopyPutsTheNumberBeforeTheLastExtension),
             ("typed paths", testTypedPaths),
             ("hidden files start visible", testFreshStoreShowsHiddenFiles),
             ("folder size windows", testFolderSizeWindows),
@@ -297,12 +298,54 @@ private func testCopyAppendsANumberAndRefusesItself() throws {
     try expect(FileManager.default.fileExists(atPath: dest.appendingPathComponent("note.txt").path), "copy keeps the name")
 
     try FileActions.duplicate([file], to: root)
-    let firstCopy = root.appendingPathComponent("note.txt (1)")
-    try expect(FileManager.default.fileExists(atPath: firstCopy.path), "the first extra copy is (1)")
+    let firstCopy = root.appendingPathComponent("note (2).txt")
+    try expect(FileManager.default.fileExists(atPath: firstCopy.path), "the first extra copy is (2) before the extension")
     try FileActions.duplicate([file], to: root)
-    try expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("note.txt (2)").path), "the next copy is (2)")
+    try expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("note (3).txt").path), "the next copy is (3)")
+    try expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("note.txt (2)").path), "the number does not follow the extension")
 
     try expectThrows({ try FileActions.duplicate([dest], to: dest) }) { ($0 as? FileActionError) == .couldNotCopy }
+}
+
+private func testCopyPutsTheNumberBeforeTheLastExtension() throws {
+    let root = try makeTemp()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let photo = root.appendingPathComponent("mom.jpg")
+    try Data("pic".utf8).write(to: photo)
+    let first = try FileActions.duplicate([photo], to: root)
+    try expectEqual(first[0].lastPathComponent, "mom (2).jpg", "mom.jpg becomes mom (2).jpg")
+    try expectEqual(try String(contentsOf: first[0]), "pic", "the copy keeps the bytes")
+    try expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("mom.jpg (2)").path), "the old name is not used")
+
+    let second = try FileActions.duplicate([photo], to: root)
+    try expectEqual(second[0].lastPathComponent, "mom (3).jpg", "a second collision becomes mom (3).jpg")
+
+    let archive = root.appendingPathComponent("archive.tar.gz")
+    try Data("z".utf8).write(to: archive)
+    let archiveCopy = try FileActions.duplicate([archive], to: root)
+    try expectEqual(archiveCopy[0].lastPathComponent, "archive.tar (2).gz", "only the last extension stays at the end")
+
+    let notes = root.appendingPathComponent("Notes")
+    try Data("n".utf8).write(to: notes)
+    let notesCopy = try FileActions.duplicate([notes], to: root)
+    try expectEqual(notesCopy[0].lastPathComponent, "Notes (2)", "a name with no extension")
+
+    let photos = root.appendingPathComponent("Photos", isDirectory: true)
+    try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+    try Data("a".utf8).write(to: photos.appendingPathComponent("a.jpg"))
+    let photosCopy = try FileActions.duplicate([photos], to: root)
+    try expectEqual(photosCopy[0].lastPathComponent, "Photos (2)", "a directory")
+    var isDirectory: ObjCBool = false
+    try expect(
+        FileManager.default.fileExists(atPath: photosCopy[0].path, isDirectory: &isDirectory) && isDirectory.boolValue,
+        "the directory copy is a folder"
+    )
+
+    let dotted = root.appendingPathComponent("Trip.photos", isDirectory: true)
+    try FileManager.default.createDirectory(at: dotted, withIntermediateDirectories: true)
+    let dottedCopy = try FileActions.duplicate([dotted], to: root)
+    try expectEqual(dottedCopy[0].lastPathComponent, "Trip.photos (2)", "a directory keeps the number at the end")
 }
 
 private func testTypedPaths() throws {
