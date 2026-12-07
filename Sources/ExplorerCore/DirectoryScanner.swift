@@ -9,7 +9,6 @@ public enum DirectoryScanner {
             .isSymbolicLinkKey,
             .fileSizeKey,
             .contentModificationDateKey,
-            .localizedNameKey,
             .localizedTypeDescriptionKey,
             .creationDateKey,
             .contentAccessDateKey,
@@ -49,7 +48,7 @@ public enum DirectoryScanner {
         return FileItem(
             url: url.standardized,
             name: name,
-            displayName: values?.localizedName ?? name,
+            displayName: name,
             isDirectory: isDirectory,
             isPackage: isPackage,
             isSymbolicLink: isLink,
