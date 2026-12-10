@@ -75,6 +75,21 @@ private final class ImagePreviewProvider: FilePreviewProvider {
     }
 
     func loadPreview(_ item: FileItem, completion: @escaping (FilePreview) -> Void) {
+        // Thumbnails are single bitmaps, so a GIF is loaded whole to let the image view animate it.
+        if item.url.pathExtension.lowercased() == "gif" {
+            let url = item.url
+            DispatchQueue.global(qos: .userInitiated).async {
+                let image = NSImage(contentsOf: url)
+                DispatchQueue.main.async {
+                    if let image {
+                        completion(.image(image))
+                    } else {
+                        Thumbnails.image(for: url, maxPixel: 1600) { completion($0.map(FilePreview.image) ?? .unavailable) }
+                    }
+                }
+            }
+            return
+        }
         Thumbnails.image(for: item.url, maxPixel: 1600) { image in
             completion(image.map(FilePreview.image) ?? .unavailable)
         }
