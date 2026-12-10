@@ -479,6 +479,17 @@ private func testAdvancedSearch() throws {
 
     let here = request(root, query: "keep", subdirs: false, include: ".js", exclude: "")
     try expectEqual(Set(runSearch(here)), ["keep.txt"], "patterns apply only when subdirectories are on")
+
+    let counted = request(root, query: "zebra", subdirs: true, include: ".ts", exclude: "", files: true)
+    try expectEqual(AdvancedSearch().fileCount(counted), 2, "the count is the files the search would check")
+    let countedHere = request(root, query: "zebra", subdirs: false, include: ".ts", exclude: "", files: true)
+    try expectEqual(AdvancedSearch().fileCount(countedHere), 12, "the count stays in the root when subdirectories are off")
+    let countedText = request(root, query: "zebra", subdirs: true, include: ".txt", exclude: "drop.txt", hidden: false, files: true)
+    var countedNames = countedText
+    countedNames.searchInsideFiles = false
+    try expectEqual(AdvancedSearch().fileCount(countedText), 4, "include, exclude, ignore, and hidden directories apply to the count")
+    try expectEqual(AdvancedSearch().fileCount(countedNames), AdvancedSearch().fileCount(countedText), "counting does not read file contents")
+    try expectEqual(AdvancedSearch().fileCount(invalid), 0, "an invalid pattern is not counted")
 }
 
 private func request(

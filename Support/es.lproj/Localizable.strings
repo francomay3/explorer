@@ -41,7 +41,8 @@
 "Hidden directories" = "Directorios ocultos";
 "System directories" = "Directorios del sistema";
 "Search inside files" = "Buscar dentro de los archivos";
-"Searching \"%@\" in %@" = "Buscando \"%@\" en %@";
+"Counting \"%@\" in %@" = "Contando \"%@\" en %@";
+"Searching \"%@\" in %@ — %d%%" = "Buscando \"%@\" en %@ — %d%%";
 "Stop" = "Detener";
 "No matching items" = "No hay elementos que coincidan";
 "That regular expression isn't valid." = "Esa expresión regular no es válida.";

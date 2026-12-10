@@ -1043,7 +1043,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         if window?.isVisible == true {
             window?.makeFirstResponder(content.keyView)
         }
-        session.start(request, onMatch: { [weak self] item in
+        session.start(request, onProgress: { [weak self] percent in
+            guard let self, token == self.advancedSearchToken else { return }
+            self.content.searchResults.showProgress(percent)
+        }, onMatch: { [weak self] item in
             guard let self, token == self.advancedSearchToken else { return }
             self.content.searchResults.append(item)
         }, onFinish: { [weak self] in

@@ -56,8 +56,12 @@ enum L10n {
     static let hiddenDirectories = NSLocalizedString("Hidden directories", comment: "Advanced search")
     static let systemDirectories = NSLocalizedString("System directories", comment: "Advanced search")
     static let searchInsideFiles = NSLocalizedString("Search inside files", comment: "Advanced search")
-    static func searching(query: String, root: String) -> String {
-        String(format: NSLocalizedString("Searching \"%@\" in %@", comment: "Advanced search still running. The query, then the root folder."), query, root)
+    static func counting(query: String, root: String) -> String {
+        String(format: NSLocalizedString("Counting \"%@\" in %@", comment: "Advanced search is counting files. The query, then the root folder."), query, root)
+    }
+
+    static func searching(query: String, root: String, percent: Int) -> String {
+        String(format: NSLocalizedString("Searching \"%@\" in %@ — %d%%", comment: "Advanced search progress. The query, the root folder, then the percent of files checked."), query, root, percent)
     }
     static let stop = NSLocalizedString("Stop", comment: "Stops the advanced search")
     static let noMatches = NSLocalizedString("No matching items", comment: "")

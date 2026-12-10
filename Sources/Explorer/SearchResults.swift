@@ -49,12 +49,20 @@ final class SearchResultsController: NSObject, NSTableViewDataSource, NSTableVie
         view.setRunning(false)
     }
 
+    private var statusQuery = ""
+    private var statusRoot = ""
+
     func start(query: String, root: URL) {
         self.root = root.standardized
         items = []
         tableView.reloadData()
-        let shown = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        view.setRunning(true, query: shown, root: root.path)
+        statusQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        statusRoot = root.path
+        view.showCounting(query: statusQuery, root: statusRoot)
+    }
+
+    func showProgress(_ percent: Int) {
+        view.showSearching(query: statusQuery, root: statusRoot, percent: percent)
     }
 
     func append(_ item: FileItem) {
@@ -126,11 +134,19 @@ final class SearchResultsView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func setRunning(_ running: Bool, query: String = "", root: String = "", count: Int = 0) {
+    func showCounting(query: String, root: String) {
+        stopButton.isEnabled = true
+        statusField.stringValue = L10n.counting(query: query, root: root)
+    }
+
+    func showSearching(query: String, root: String, percent: Int) {
+        stopButton.isEnabled = true
+        statusField.stringValue = L10n.searching(query: query, root: root, percent: percent)
+    }
+
+    func setRunning(_ running: Bool, count: Int = 0) {
         stopButton.isEnabled = running
-        if running {
-            statusField.stringValue = L10n.searching(query: query, root: root)
-        } else if count == 0 {
+        if count == 0 {
             statusField.stringValue = L10n.noMatches
         } else {
             statusField.stringValue = L10n.items(count)

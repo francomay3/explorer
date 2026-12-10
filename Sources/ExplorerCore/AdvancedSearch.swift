@@ -214,6 +214,7 @@ public final class AdvancedSearch {
 
     public func start(
         _ request: AdvancedSearchRequest,
+        onProgress: @escaping (Int) -> Void,
         onMatch: @escaping (FileItem) -> Void,
         onFinish: @escaping () -> Void
     ) {
@@ -222,19 +223,72 @@ public final class AdvancedSearch {
         lock.unlock()
         queue.async { [weak self] in
             guard let self else { return }
-            self.run(request) { item in
-                DispatchQueue.main.async { onMatch(item) }
+            let total = self.fileCount(request)
+            if self.isStopped {
+                DispatchQueue.main.async { onFinish() }
+                return
             }
+            var checked = 0
+            var reported = -1
+            let publish: (Int) -> Void = { percent in
+                if percent == reported { return }
+                reported = percent
+                DispatchQueue.main.async { onProgress(percent) }
+            }
+            publish(0)
+            self.run(request, onFileChecked: {
+                checked += 1
+                let percent = total == 0 ? 0 : min(100, checked * 100 / total)
+                publish(percent)
+            }, onMatch: { item in
+                DispatchQueue.main.async { onMatch(item) }
+            })
             DispatchQueue.main.async { onFinish() }
         }
     }
 
+    /// Files the search would check. The walk enters the same directories and does not read file contents.
+    public func fileCount(_ request: AdvancedSearchRequest) -> Int {
+        guard Self.isValid(request) else { return 0 }
+        var total = 0
+        visit(request) { item in
+            if !item.opensAsFolder { total += 1 }
+        }
+        return total
+    }
+
     public func run(_ request: AdvancedSearchRequest, onMatch: (FileItem) -> Void) {
+        run(request, onFileChecked: nil, onMatch: onMatch)
+    }
+
+    private func run(
+        _ request: AdvancedSearchRequest,
+        onFileChecked: (() -> Void)?,
+        onMatch: (FileItem) -> Void
+    ) {
         guard Self.isValid(request) else { return }
         let query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let expression = request.regex && !query.isEmpty
             ? try? NSRegularExpression(pattern: query, options: [.caseInsensitive])
             : nil
+        visit(request) { item in
+            let file = !item.opensAsFolder
+            if ItemFilter.matches(item, query: query, regex: expression) {
+                onMatch(item)
+                if file { onFileChecked?() }
+                return
+            }
+            if request.searchInsideFiles, file,
+               let text = SearchFileText.read(item.url),
+               SearchFileText.contains(query, regex: expression, in: text) {
+                onMatch(item)
+            }
+            if file { onFileChecked?() }
+        }
+    }
+
+    /// Items that reach a name or content check, after ignore, hidden, system, include, and exclude.
+    private func visit(_ request: AdvancedSearchRequest, _ body: (FileItem) -> Void) {
         let root = request.root.standardized
         var pending = [root]
         while let directory = pending.popLast() {
@@ -261,14 +315,7 @@ public final class AdvancedSearch {
                    !SearchPatterns.keepsFile(relativePath: relative, name: item.name, include: request.include, exclude: request.exclude) {
                     continue
                 }
-                if ItemFilter.matches(item, query: query, regex: expression) {
-                    onMatch(item)
-                    continue
-                }
-                guard request.searchInsideFiles, !item.opensAsFolder,
-                      let text = SearchFileText.read(item.url),
-                      SearchFileText.contains(query, regex: expression, in: text) else { continue }
-                onMatch(item)
+                body(item)
             }
         }
     }
