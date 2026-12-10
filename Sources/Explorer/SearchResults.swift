@@ -52,13 +52,17 @@ final class SearchResultsController: NSObject, NSTableViewDataSource, NSTableVie
     private var statusQuery = ""
     private var statusRoot = ""
 
-    func start(query: String, root: URL) {
+    func begin(query: String, root: URL, counting: Bool) {
         self.root = root.standardized
         items = []
         tableView.reloadData()
         statusQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         statusRoot = root.path
-        view.showCounting(query: statusQuery, root: statusRoot)
+        if counting {
+            view.showCounting(query: statusQuery, root: statusRoot)
+        } else {
+            view.showSearching(query: statusQuery, root: statusRoot, percent: 0)
+        }
     }
 
     func showProgress(_ percent: Int) {

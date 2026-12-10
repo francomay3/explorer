@@ -28,6 +28,7 @@ enum ExplorerCoreTests {
             ("folder view memory", testFolderViewMemoryFollowsTheCountUnlessChosen),
             ("folder filter", testFolderFilterStaysInTheOpenFolder),
             ("advanced search", testAdvancedSearch),
+            ("search count cache", testSearchCountCacheReusesFolders),
             ("ignore rules", testIgnoreRulesFollowTheGitignoreFormat),
             ("column layouts", testColumnLayoutsAreSavedPerFolderAndFollowRenames),
             ("sort by new columns", testSortByExtensionAndPermissions),
@@ -490,6 +491,86 @@ private func testAdvancedSearch() throws {
     try expectEqual(AdvancedSearch().fileCount(countedText), 4, "include, exclude, ignore, and hidden directories apply to the count")
     try expectEqual(AdvancedSearch().fileCount(countedNames), AdvancedSearch().fileCount(countedText), "counting does not read file contents")
     try expectEqual(AdvancedSearch().fileCount(invalid), 0, "an invalid pattern is not counted")
+}
+
+private func testSearchCountCacheReusesFolders() throws {
+    let root = try makeTemp()
+    let database = root.appendingPathComponent("counts.sqlite")
+    var clock = Date(timeIntervalSince1970: 1_800_000_000)
+    var index: SearchCountIndex? = SearchCountIndex(databaseURL: database)
+    let counts = try unwrap(index, "count index")
+    counts.performsWorkInline = true
+    counts.now = { clock }
+    defer {
+        index = nil
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    let parent = root.appendingPathComponent("parent", isDirectory: true)
+    let child = parent.appendingPathComponent("child", isDirectory: true)
+    let sibling = parent.appendingPathComponent("sibling", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+    try "a".write(to: child.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+    try "b".write(to: child.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+    try "c".write(to: sibling.appendingPathComponent("c.txt"), atomically: true, encoding: .utf8)
+    try "loose".write(to: parent.appendingPathComponent("loose.txt"), atomically: true, encoding: .utf8)
+
+    let search = AdvancedSearch()
+    let parentRequest = request(parent, query: "", subdirs: true, include: "", exclude: "")
+    let first = try unwrap(search.resolvedFileCount(parentRequest, counts: counts), "first count")
+    try expectEqual(first, 4, "parent sums its files and its child folders")
+    try expectEqual(counts.record(for: child, request: parentRequest)?.count, 2, "child folder is stored")
+    try expectEqual(counts.record(for: sibling, request: parentRequest)?.count, 1, "sibling folder is stored")
+    let childStamp = try unwrap(counts.record(for: child, request: parentRequest)?.computedAt, "child stamp")
+
+    try "extra".write(to: parent.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8)
+    clock = clock.addingTimeInterval(5 * 60)
+    let fresh = try unwrap(search.resolvedFileCount(parentRequest, counts: counts), "fresh count")
+    try expectEqual(fresh, 4, "a fresh count is not walked again")
+    try expectEqual(counts.record(for: parent, request: parentRequest)?.count, 4, "a fresh total stays")
+    try expectEqual(counts.record(for: child, request: parentRequest)?.computedAt, childStamp, "a fresh child is not walked")
+
+    clock = clock.addingTimeInterval(55 * 60)
+    let shown = try unwrap(search.resolvedFileCount(parentRequest, counts: counts), "revalidated count")
+    try expectEqual(shown, 4, "a revalidate still shows the stored count")
+    try expectEqual(counts.record(for: child, request: parentRequest)?.count, 2, "a revalidate reuses the child")
+    try expectEqual(counts.record(for: child, request: parentRequest)?.computedAt, childStamp, "a reused child keeps its stamp")
+    try expectEqual(counts.record(for: parent, request: parentRequest)?.count, 5, "a revalidate stores the new total for next time")
+    let next = try unwrap(search.resolvedFileCount(parentRequest, counts: counts), "count after refresh")
+    try expectEqual(next, 5, "the next search uses the refreshed count")
+
+    var otherRules = parentRequest
+    otherRules.include = ".nope"
+    try expect(counts.storedCount(for: otherRules) == nil, "a different include is not the cached count")
+    var flat = parentRequest
+    flat.searchSubdirectories = false
+    try expect(counts.storedCount(for: flat) == nil, "a search that stays in the folder is not the subtree count")
+    var hidden = parentRequest
+    hidden.hiddenDirectories = false
+    try expect(counts.storedCount(for: hidden) == nil, "hidden rules have their own count")
+
+    let old = root.appendingPathComponent("old", isDirectory: true)
+    let oldChild = old.appendingPathComponent("nested", isDirectory: true)
+    try FileManager.default.createDirectory(at: oldChild, withIntermediateDirectories: true)
+    try "d".write(to: oldChild.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+    try "e".write(to: old.appendingPathComponent("loose.txt"), atomically: true, encoding: .utf8)
+    let oldRequest = request(old, query: "", subdirs: true, include: "", exclude: "")
+    counts.remember(url: oldChild, request: oldRequest, count: 5000, computedAt: clock.addingTimeInterval(-8 * 24 * 60 * 60))
+    counts.remember(url: old, request: oldRequest, count: 9, computedAt: clock.addingTimeInterval(-8 * 24 * 60 * 60))
+    let stale = try unwrap(search.resolvedFileCount(oldRequest, counts: counts), "stale count")
+    try expectEqual(stale, 9, "a stale count is shown while it is refreshed")
+    try expectEqual(counts.record(for: oldChild, request: oldRequest)?.count, 1, "a stale child is walked")
+    try expectEqual(counts.record(for: old, request: oldRequest)?.count, 2, "a stale parent picks up the walked child")
+
+    counts.remember(url: root, request: request(root, query: "", subdirs: true, include: "", exclude: ""), count: 42, computedAt: clock)
+    index = nil
+    let reopened = SearchCountIndex(databaseURL: database)
+    try expectEqual(
+        reopened.storedCount(for: request(root, query: "", subdirs: true, include: "", exclude: "")),
+        42,
+        "the count survives a relaunch"
+    )
 }
 
 private func request(

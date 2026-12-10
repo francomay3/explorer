@@ -4,6 +4,7 @@ import ExplorerCore
 final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplitViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     private let store: BrowserStore
     private let folderSizes: FolderSizeIndex
+    private let searchCounts: SearchCountIndex
     private let folderViews: FolderViewStore
     private let folderColumns: FolderColumnStore
     private let content = ContentPane()
@@ -47,6 +48,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
     init(startingAt url: URL? = nil) {
         let databaseURL = FolderSizeIndex.defaultDatabaseURL()
         folderSizes = FolderSizeIndex(databaseURL: databaseURL)
+        searchCounts = SearchCountIndex(databaseURL: SearchCountIndex.defaultDatabaseURL())
         folderViews = FolderViewStore(databaseURL: databaseURL)
         folderColumns = FolderColumnStore(databaseURL: databaseURL)
         launchURL = url ?? FileManager.default.homeDirectoryForCurrentUser
@@ -1039,11 +1041,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         advancedSearchSession = session
         let token = advancedSearchToken
         content.showSearchResults()
-        content.searchResults.start(query: request.query, root: request.root)
+        let cached = searchCounts.storedCount(for: request) != nil
+        content.searchResults.begin(query: request.query, root: request.root, counting: !cached)
         if window?.isVisible == true {
             window?.makeFirstResponder(content.keyView)
         }
-        session.start(request, onProgress: { [weak self] percent in
+        session.start(request, counts: searchCounts, onProgress: { [weak self] percent in
             guard let self, token == self.advancedSearchToken else { return }
             self.content.searchResults.showProgress(percent)
         }, onMatch: { [weak self] item in

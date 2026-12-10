@@ -214,6 +214,7 @@ public final class AdvancedSearch {
 
     public func start(
         _ request: AdvancedSearchRequest,
+        counts: SearchCountIndex,
         onProgress: @escaping (Int) -> Void,
         onMatch: @escaping (FileItem) -> Void,
         onFinish: @escaping () -> Void
@@ -223,11 +224,12 @@ public final class AdvancedSearch {
         lock.unlock()
         queue.async { [weak self] in
             guard let self else { return }
-            let total = self.fileCount(request)
-            if self.isStopped {
+            let total = self.resolvedFileCount(request, counts: counts)
+            if self.isStopped || total == nil {
                 DispatchQueue.main.async { onFinish() }
                 return
             }
+            let found = total ?? 0
             var checked = 0
             var reported = -1
             let publish: (Int) -> Void = { percent in
@@ -238,7 +240,7 @@ public final class AdvancedSearch {
             publish(0)
             self.run(request, onFileChecked: {
                 checked += 1
-                let percent = total == 0 ? 0 : min(100, checked * 100 / total)
+                let percent = found == 0 ? 0 : min(100, checked * 100 / found)
                 publish(percent)
             }, onMatch: { item in
                 DispatchQueue.main.async { onMatch(item) }
@@ -249,12 +251,63 @@ public final class AdvancedSearch {
 
     /// Files the search would check. The walk enters the same directories and does not read file contents.
     public func fileCount(_ request: AdvancedSearchRequest) -> Int {
-        guard Self.isValid(request) else { return 0 }
-        var total = 0
-        visit(request) { item in
-            if !item.opensAsFolder { total += 1 }
+        let key = FolderSizeIndex.cacheKey(for: request.root)
+        return collectCounts(request, cachedChild: { _ in nil }, honorStop: true)?[key] ?? 0
+    }
+
+    /// File totals for the root and every folder the walk had to measure. `nil` when the walk was stopped.
+    public func collectCounts(
+        _ request: AdvancedSearchRequest,
+        cachedChild: (URL) -> Int?,
+        honorStop: Bool
+    ) -> [String: Int]? {
+        guard Self.isValid(request) else { return nil }
+        let root = request.root.standardized
+        var folders: [String: Int] = [:]
+        func measure(_ directory: URL) -> Int? {
+            if honorStop, isStopped { return nil }
+            let ignore = IgnoreRules.load(for: directory)
+            let children = (try? DirectoryScanner.children(of: directory)) ?? []
+            let ordered = children.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            var total = 0
+            for item in ordered {
+                if honorStop, isStopped { return nil }
+                let listed = directory.appendingPathComponent(item.name)
+                guard let plan = Self.disposition(of: item, listed: listed, ignore: ignore, request: request, root: root) else {
+                    continue
+                }
+                if plan.enter {
+                    if let cached = cachedChild(item.url) {
+                        total += cached
+                    } else if let sub = measure(item.url) {
+                        total += sub
+                    } else {
+                        return nil
+                    }
+                }
+                if plan.check, !item.opensAsFolder {
+                    total += 1
+                }
+            }
+            folders[FolderSizeIndex.cacheKey(for: directory)] = total
+            return total
         }
-        return total
+        guard measure(root) != nil else { return nil }
+        return folders
+    }
+
+    /// A stored total when this folder was counted under the same rules, otherwise a fresh count that is stored.
+    public func resolvedFileCount(_ request: AdvancedSearchRequest, counts: SearchCountIndex) -> Int? {
+        if let stored = counts.countForSearch(request, refresh: { trustAnyAge in
+            AdvancedSearch().collectCounts(request, cachedChild: { url in
+                counts.cachedChild(url, request: request, trustAnyAge: trustAnyAge)
+            }, honorStop: false)
+        }) {
+            return stored
+        }
+        guard let measured = collectCounts(request, cachedChild: { _ in nil }, honorStop: true) else { return nil }
+        counts.store(request, folders: measured)
+        return measured[FolderSizeIndex.cacheKey(for: request.root)]
     }
 
     public func run(_ request: AdvancedSearchRequest, onMatch: (FileItem) -> Void) {
@@ -300,24 +353,40 @@ public final class AdvancedSearch {
                 if isStopped { return }
                 // The listed URL can resolve `/var` to `/private/var`, which would miss rules stored on the path we opened.
                 let listed = directory.appendingPathComponent(item.name)
-                if ignore.ignores(listed, isDirectory: item.isDirectory) { continue }
-                if !request.systemDirectories, SystemLocations.skips(item.url, searchingFrom: root) { continue }
-                if !request.hiddenDirectories, item.opensAsFolder, item.isHidden || item.name.hasPrefix(".") { continue }
-
-                let relative = Self.displayPath(of: item.url, root: root)
-                let excluded = request.searchSubdirectories
-                    && SearchPatterns.blocksDirectory(relativePath: relative, name: item.name, exclude: request.exclude)
-                if item.opensAsFolder, !item.isSymbolicLink, request.searchSubdirectories, !excluded {
-                    pending.append(item.url)
-                }
-                guard !excluded else { continue }
-                if request.searchSubdirectories,
-                   !SearchPatterns.keepsFile(relativePath: relative, name: item.name, include: request.include, exclude: request.exclude) {
+                guard let plan = Self.disposition(of: item, listed: listed, ignore: ignore, request: request, root: root) else {
                     continue
                 }
-                body(item)
+                if plan.enter {
+                    pending.append(item.url)
+                }
+                if plan.check {
+                    body(item)
+                }
             }
         }
+    }
+
+    /// `enter` walks a real directory. `check` counts the item or tests it for a match. `nil` skips it.
+    private static func disposition(
+        of item: FileItem,
+        listed: URL,
+        ignore: IgnoreRules,
+        request: AdvancedSearchRequest,
+        root: URL
+    ) -> (enter: Bool, check: Bool)? {
+        if ignore.ignores(listed, isDirectory: item.isDirectory) { return nil }
+        if !request.systemDirectories, SystemLocations.skips(item.url, searchingFrom: root) { return nil }
+        if !request.hiddenDirectories, item.opensAsFolder, item.isHidden || item.name.hasPrefix(".") { return nil }
+        let relative = displayPath(of: item.url, root: root)
+        let excluded = request.searchSubdirectories
+            && SearchPatterns.blocksDirectory(relativePath: relative, name: item.name, exclude: request.exclude)
+        let enter = item.opensAsFolder && !item.isSymbolicLink && request.searchSubdirectories && !excluded
+        if excluded { return (enter, false) }
+        if request.searchSubdirectories,
+           !SearchPatterns.keepsFile(relativePath: relative, name: item.name, include: request.include, exclude: request.exclude) {
+            return (enter, false)
+        }
+        return (enter, true)
     }
 
     private var isStopped: Bool {
