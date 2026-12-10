@@ -14,17 +14,21 @@ public struct ItemFilter: Equatable {
             guard let expression = try? NSRegularExpression(pattern: query, options: [.caseInsensitive]) else {
                 return ItemFilter(items: [], invalidPattern: true)
             }
-            let matched = items.filter { item in
-                let name = item.name as NSString
-                let range = NSRange(location: 0, length: name.length)
-                return expression.firstMatch(in: item.name, options: [], range: range) != nil
-            }
-            return ItemFilter(items: matched, invalidPattern: false)
+            return ItemFilter(items: items.filter { matches($0, query: query, regex: expression) }, invalidPattern: false)
         }
-        let matched = items.filter { item in
-            item.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                || item.displayName.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        return ItemFilter(items: items.filter { matches($0, query: query, regex: nil) }, invalidPattern: false)
+    }
+
+    /// `regex` nil is a plain, case-insensitive name match. An empty query matches every name.
+    public static func matches(_ item: FileItem, query rawQuery: String, regex: NSRegularExpression?) -> Bool {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return true }
+        if let regex {
+            let name = item.name as NSString
+            let range = NSRange(location: 0, length: name.length)
+            return regex.firstMatch(in: item.name, options: [], range: range) != nil
         }
-        return ItemFilter(items: matched, invalidPattern: false)
+        return item.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            || item.displayName.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 }

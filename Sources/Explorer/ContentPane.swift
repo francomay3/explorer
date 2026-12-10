@@ -21,7 +21,9 @@ final class ContentPane: NSObject {
     let details = FileListController()
     let icons = IconBrowser()
     let preview = ImagePreviewBrowser()
+    let searchResults = SearchResultsController()
     private(set) var mode: BrowserViewMode = .details
+    private(set) var showingSearch = false
 
     var onOpen: ((FileItem) -> Void)?
     var onSelectionChange: (() -> Void)?
@@ -39,8 +41,11 @@ final class ContentPane: NSObject {
 
     override init() {
         super.init()
-        view.panes = [details.view, icons.view, preview.view]
+        view.panes = [details.view, icons.view, preview.view, searchResults.view]
         view.panes.forEach { view.addSubview($0) }
+        searchResults.view.isHidden = true
+        searchResults.onOpen = { [weak self] item in self?.onOpen?(item) }
+        searchResults.onSelectionChange = { [weak self] in self?.onSelectionChange?() }
         details.onOpenRow = { [weak self] item in self?.onOpen?(item) }
         details.onSelectionChange = { [weak self] in self?.adoptSelection(from: .details) }
         details.onSort = { [weak self] column, ascending in self?.onSort?(column, ascending) }
@@ -107,6 +112,7 @@ final class ContentPane: NSObject {
     var isRenaming: Bool { details.isRenaming }
 
     var keyView: NSView {
+        if showingSearch { return searchResults.tableView }
         switch mode {
         case .details: return details.tableView
         case .icons: return icons.collection
@@ -137,9 +143,30 @@ final class ContentPane: NSObject {
         preview.view.collection.menu = menu
     }
 
+    func showSearchResults() {
+        showingSearch = true
+        details.view.isHidden = true
+        icons.view.isHidden = true
+        preview.view.isHidden = true
+        searchResults.view.isHidden = false
+        view.needsLayout = true
+    }
+
+    func hideSearchResults() {
+        guard showingSearch else { return }
+        showingSearch = false
+        searchResults.view.isHidden = true
+        details.view.isHidden = mode != .details
+        icons.view.isHidden = mode != .icons
+        preview.view.isHidden = mode != .preview
+        view.needsLayout = true
+    }
+
     func setMode(_ mode: BrowserViewMode) {
         let changed = self.mode != mode
         self.mode = mode
+        showingSearch = false
+        searchResults.view.isHidden = true
         details.view.isHidden = mode != .details
         icons.view.isHidden = mode != .icons
         preview.view.isHidden = mode != .preview
@@ -177,7 +204,8 @@ final class ContentPane: NSObject {
     }
 
     func selectedItems() -> [FileItem] {
-        items.filter { selectedPaths.contains($0.url.standardized.path) }
+        if showingSearch { return searchResults.selectedItems() }
+        return items.filter { selectedPaths.contains($0.url.standardized.path) }
     }
 
     func select(url: URL) {

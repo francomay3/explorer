@@ -32,6 +32,17 @@
 "Address" = "Address";
 "Search" = "Search";
 "Regex" = "Regex";
+"Advanced search" = "Advanced search";
+"Search query" = "Search query";
+"Root directory" = "Root directory";
+"Search subdirectories" = "Search subdirectories";
+"Include" = "Include";
+"Exclude" = "Exclude";
+"Hidden directories" = "Hidden directories";
+"System directories" = "System directories";
+"Search inside files" = "Search inside files";
+"Searching…" = "Searching…";
+"Stop" = "Stop";
 "No matching items" = "No matching items";
 "That regular expression isn't valid." = "That regular expression isn't valid.";
 "Full Disk Access" = "Full Disk Access";

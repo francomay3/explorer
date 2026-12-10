@@ -12,6 +12,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
     private let pathField = NSTextField()
     private let searchField = NSSearchField()
     private let regexCheck = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let advancedSearchButton = NSButton(title: L10n.advancedSearch, target: nil, action: nil)
+    private var advancedSearchSession: AdvancedSearch?
+    private var advancedSearchToken = 0
+    private var advancedSearchPopup: AdvancedSearchWindow?
     private var accessSheet = false
     private var declinedAccess = false
     private var viewItem: NSMenuToolbarItem?
@@ -485,10 +489,19 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         regexCheck.target = self
         regexCheck.action = #selector(regexChanged(_:))
         regexCheck.setAccessibilityIdentifier("folder-search-regex")
+        advancedSearchButton.translatesAutoresizingMaskIntoConstraints = false
+        advancedSearchButton.bezelStyle = .rounded
+        advancedSearchButton.controlSize = .small
+        advancedSearchButton.font = .systemFont(ofSize: 12)
+        advancedSearchButton.target = self
+        advancedSearchButton.action = #selector(showAdvancedSearch(_:))
+        advancedSearchButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        advancedSearchButton.setAccessibilityIdentifier("advanced-search")
         pathBar.addSubview(address)
         pathBar.addSubview(pathField)
         pathBar.addSubview(searchField)
         pathBar.addSubview(regexCheck)
+        pathBar.addSubview(advancedSearchButton)
 
         let pathLine = NSBox()
         pathLine.boxType = .separator
@@ -534,8 +547,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
             searchField.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
             searchField.widthAnchor.constraint(equalToConstant: 200),
             searchField.heightAnchor.constraint(equalTo: pathField.heightAnchor),
-            regexCheck.trailingAnchor.constraint(equalTo: pathBar.trailingAnchor, constant: -10),
+            regexCheck.trailingAnchor.constraint(equalTo: advancedSearchButton.leadingAnchor, constant: -8),
             regexCheck.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
+            advancedSearchButton.trailingAnchor.constraint(equalTo: pathBar.trailingAnchor, constant: -10),
+            advancedSearchButton.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
 
             pathLine.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
             pathLine.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -632,6 +647,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         content.onOpen = { [weak self] item in
             self?.open([item.url])
         }
+        content.searchResults.onStop = { [weak self] in
+            self?.advancedSearchSession?.stop()
+        }
         content.onContextTarget = { [weak self] item in
             self?.prepareContext(item)
         }
@@ -663,6 +681,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
     }
 
     private func apply(_ snapshot: BrowserSnapshot) {
+        if content.showingSearch, let previous = searchFolder, !Paths.same(previous, snapshot.url) {
+            endAdvancedSearch()
+        }
         // The filter and scroll position belong to the folder they were set in.
         if let previous = searchFolder, !Paths.same(previous, snapshot.url) {
             savedStates[previous.standardized.path] = BrowseState(
@@ -873,6 +894,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
 
     /// A view the user picked is kept for this folder. Otherwise a short listing opens as icons.
     private func applyStoredView(_ snapshot: BrowserSnapshot) {
+        if content.showingSearch { return }
         let raw: String
         if let saved = folderViews.view(for: snapshot.url) {
             raw = saved
@@ -890,6 +912,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
     }
 
     private func setViewMode(_ mode: BrowserViewMode, remember: Bool) {
+        endAdvancedSearch()
         content.setMode(mode)
         refreshViewControl()
         if remember {
@@ -994,6 +1017,48 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
 
     @objc private func regexChanged(_ sender: Any?) {
         refreshFilteredListing()
+    }
+
+    @objc private func showAdvancedSearch(_ sender: Any?) {
+        let popup = AdvancedSearchWindow(
+            query: searchField.stringValue,
+            regex: regexCheck.state == .on,
+            root: store.snapshot.url,
+            hiddenDirectories: store.snapshot.showHidden
+        )
+        popup.onSearch = { [weak self] request in
+            self?.beginAdvancedSearch(request)
+        }
+        advancedSearchPopup = popup
+        popup.present(beside: window)
+    }
+
+    private func beginAdvancedSearch(_ request: AdvancedSearchRequest) {
+        endAdvancedSearch()
+        let session = AdvancedSearch()
+        advancedSearchSession = session
+        let token = advancedSearchToken
+        content.showSearchResults()
+        content.searchResults.start(root: request.root)
+        if window?.isVisible == true {
+            window?.makeFirstResponder(content.keyView)
+        }
+        session.start(request, onMatch: { [weak self] item in
+            guard let self, token == self.advancedSearchToken else { return }
+            self.content.searchResults.append(item)
+        }, onFinish: { [weak self] in
+            guard let self, token == self.advancedSearchToken else { return }
+            self.content.searchResults.finish()
+            self.advancedSearchSession = nil
+        })
+    }
+
+    /// Stops the walk and returns to the folder listing. Stop itself only ends the walk.
+    private func endAdvancedSearch() {
+        advancedSearchToken += 1
+        advancedSearchSession?.stop()
+        advancedSearchSession = nil
+        content.hideSearchResults()
     }
 
     private func offerFullDiskAccess(becauseBlocked: Bool = false) {

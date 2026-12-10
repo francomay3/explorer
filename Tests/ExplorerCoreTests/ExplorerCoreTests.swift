@@ -27,6 +27,7 @@ enum ExplorerCoreTests {
             ("folder size cache", testFolderSizeCacheReusesChildrenAndKeepsDeltas),
             ("folder view memory", testFolderViewMemoryFollowsTheCountUnlessChosen),
             ("folder filter", testFolderFilterStaysInTheOpenFolder),
+            ("advanced search", testAdvancedSearch),
             ("ignore rules", testIgnoreRulesFollowTheGitignoreFormat),
             ("column layouts", testColumnLayoutsAreSavedPerFolderAndFollowRenames),
             ("sort by new columns", testSortByExtensionAndPermissions),
@@ -400,6 +401,116 @@ private func testFolderFilterStaysInTheOpenFolder() throws {
     try expect(broken.invalidPattern, "an invalid pattern is reported")
 }
 
+private func testAdvancedSearch() throws {
+    try expect(!SystemLocations.skips(URL(fileURLWithPath: "/usr/bin"), searchingFrom: URL(fileURLWithPath: "/usr")), "a system root is still searched")
+    try expect(SystemLocations.skips(URL(fileURLWithPath: "/usr/bin"), searchingFrom: URL(fileURLWithPath: "/Users")), "system directories stay out otherwise")
+    try expect(!SystemLocations.skips(URL(fileURLWithPath: "/Users/framay"), searchingFrom: URL(fileURLWithPath: "/")), "home is not a system directory")
+
+    let root = try makeTemp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try "alpha".write(to: root.appendingPathComponent("a.ts"), atomically: true, encoding: .utf8)
+    try "beta".write(to: root.appendingPathComponent("b.js"), atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("src"), withIntermediateDirectories: true)
+    try "gamma".write(to: root.appendingPathComponent("src/c.ts"), atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("src/a"), withIntermediateDirectories: true)
+    try "delta".write(to: root.appendingPathComponent("src/a/include"), atomically: true, encoding: .utf8)
+    try "epsilon".write(to: root.appendingPathComponent("src/include"), atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("other"), withIntermediateDirectories: true)
+    try "zeta".write(to: root.appendingPathComponent("other/include"), atomically: true, encoding: .utf8)
+    try "skip me".write(to: root.appendingPathComponent("skip.txt"), atomically: true, encoding: .utf8)
+    try "drop me".write(to: root.appendingPathComponent("drop.txt"), atomically: true, encoding: .utf8)
+    try "keep me".write(to: root.appendingPathComponent("keep.txt"), atomically: true, encoding: .utf8)
+    try "skip.txt\n".write(to: root.appendingPathComponent(".explorerignore"), atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent(".secret"), withIntermediateDirectories: true)
+    try "hidden".write(to: root.appendingPathComponent(".secret/hidden.txt"), atomically: true, encoding: .utf8)
+    try "note".write(to: root.appendingPathComponent(".note.txt"), atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Widget.app/Contents"), withIntermediateDirectories: true)
+    try "inside package".write(to: root.appendingPathComponent("Widget.app/Contents/packaged-only.txt"), atomically: true, encoding: .utf8)
+    let outside = try makeTemp()
+    defer { try? FileManager.default.removeItem(at: outside) }
+    try "secret".write(to: outside.appendingPathComponent("linked-only.txt"), atomically: true, encoding: .utf8)
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: outside)
+    var long = Data(repeating: 0x61, count: 70_000)
+    long.append(contentsOf: Array("zebra".utf8))
+    try long.write(to: root.appendingPathComponent("long.txt"))
+    var huge = Data(repeating: 0x61, count: (1024 * 1024) + 20)
+    huge.append(contentsOf: Array("zebra".utf8))
+    try huge.write(to: root.appendingPathComponent("huge.txt"))
+    try "zebra".write(to: root.appendingPathComponent("pic.png"), atomically: true, encoding: .utf8)
+    try "{\\rtf1 zebra}".write(to: root.appendingPathComponent("note.rtf"), atomically: true, encoding: .utf8)
+    try Data([0, 1, 2, 3]).write(to: root.appendingPathComponent("binary.dat"))
+
+    let invalid = AdvancedSearchRequest(
+        query: "(", regex: true, root: root, searchSubdirectories: false,
+        include: "", exclude: "", hiddenDirectories: true, systemDirectories: false, searchInsideFiles: false
+    )
+    try expect(!AdvancedSearch.isValid(invalid), "an invalid pattern does not start")
+    try expect(runSearch(invalid).isEmpty, "an invalid pattern reports nothing")
+
+    let extensions = request(root, query: "", subdirs: true, include: ".ts", exclude: "")
+    try expectEqual(Set(runSearch(extensions)), ["a.ts", "src/c.ts"], "an extension include still walks directories")
+
+    let oneLevel = request(root, query: "", subdirs: true, include: "*.ts", exclude: "")
+    try expectEqual(Set(runSearch(oneLevel)), ["a.ts"], "a single star stays in one path component")
+
+    let deep = request(root, query: "", subdirs: true, include: "src/**/include", exclude: "")
+    try expectEqual(Set(runSearch(deep)), ["src/include", "src/a/include"], "a double star matches any depth, including none")
+
+    let excluded = request(root, query: "", subdirs: true, include: ".txt", exclude: "drop.txt")
+    let excludedNames = Set(runSearch(excluded))
+    try expect(excludedNames.contains("keep.txt"), "include keeps keep.txt")
+    try expect(!excludedNames.contains("drop.txt"), "exclude wins")
+    try expect(!excludedNames.contains("skip.txt"), ".explorerignore drops skip.txt")
+
+    let hiddenOff = request(root, query: "txt", subdirs: true, include: "", exclude: "", hidden: false)
+    let hiddenNames = Set(runSearch(hiddenOff))
+    try expect(hiddenNames.contains(".note.txt"), "a hidden file in the root is still listed")
+    try expect(!hiddenNames.contains(".secret/hidden.txt"), "a hidden directory is not entered")
+    let hiddenOn = request(root, query: "hidden", subdirs: true, include: "", exclude: "", hidden: true)
+    try expectEqual(Set(runSearch(hiddenOn)), [".secret/hidden.txt"], "hidden directories are entered when asked")
+
+    let packaged = request(root, query: "packaged-only", subdirs: true, include: "", exclude: "")
+    try expectEqual(runSearch(packaged), [], "packages are not entered")
+    let linked = request(root, query: "linked-only", subdirs: true, include: "", exclude: "")
+    try expectEqual(runSearch(linked), [], "directory links are not followed")
+
+    let byText = request(root, query: "zebra", subdirs: false, include: "", exclude: "", files: true)
+    try expectEqual(Set(runSearch(byText)), ["long.txt"], "text past the preview window is searched, and pictures are not")
+
+    let here = request(root, query: "keep", subdirs: false, include: ".js", exclude: "")
+    try expectEqual(Set(runSearch(here)), ["keep.txt"], "patterns apply only when subdirectories are on")
+}
+
+private func request(
+    _ root: URL,
+    query: String,
+    subdirs: Bool,
+    include: String,
+    exclude: String,
+    hidden: Bool = true,
+    files: Bool = false
+) -> AdvancedSearchRequest {
+    AdvancedSearchRequest(
+        query: query,
+        regex: false,
+        root: root,
+        searchSubdirectories: subdirs,
+        include: include,
+        exclude: exclude,
+        hiddenDirectories: hidden,
+        systemDirectories: false,
+        searchInsideFiles: files
+    )
+}
+
+private func runSearch(_ request: AdvancedSearchRequest) -> [String] {
+    var paths: [String] = []
+    AdvancedSearch().run(request) { item in
+        paths.append(AdvancedSearch.displayPath(of: item.url, root: request.root))
+    }
+    return paths
+}
+
 private func testFolderViewMemoryFollowsTheCountUnlessChosen() throws {
     try expectEqual(FolderViewStore.automaticView(itemCount: 0), "icons", "an empty folder opens as icons")
     try expectEqual(FolderViewStore.automaticView(itemCount: 15), "icons", "15 items still open as icons")
@@ -744,7 +855,7 @@ private final class CachedPreview: NSObject {
 private func testPreviewCacheDropsABitmapWhenTheFileChanges() throws {
     let directory = try makeTemp()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let file = directory.appendingPathComponent("photo.jpg")
+    var file = directory.appendingPathComponent("photo.jpg")
     try Data("red".utf8).write(to: file)
     let before = try unwrap(PreviewStamp.read(file), "stamp of the original file")
     let cache = PreviewCache<CachedPreview>()
@@ -755,6 +866,7 @@ private func testPreviewCacheDropsABitmapWhenTheFileChanges() throws {
     try expect(cache.imageIfCurrent(for: file, maxPixel: 128) == nil, "a thumbnail is cached apart from the preview")
 
     try Data("blue-pixels".utf8).write(to: file)
+    file.removeAllCachedResourceValues()
     let after = try unwrap(PreviewStamp.read(file), "stamp after the save")
     try expect(before != after, "the save changes the file stamp")
     try expect(cache.image(for: file, maxPixel: 1600, stamp: after) == nil, "a path-only cache would still return the old bitmap")

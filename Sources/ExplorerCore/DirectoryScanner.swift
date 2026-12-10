@@ -1,18 +1,19 @@
 import Foundation
 
 public enum DirectoryScanner {
+    private static let keys: Set<URLResourceKey> = [
+        .isDirectoryKey,
+        .isPackageKey,
+        .isHiddenKey,
+        .isSymbolicLinkKey,
+        .fileSizeKey,
+        .contentModificationDateKey,
+        .localizedTypeDescriptionKey,
+        .creationDateKey,
+        .contentAccessDateKey,
+    ]
+
     public static func scan(url: URL, showHidden: Bool) throws -> [FileItem] {
-        let keys: Set<URLResourceKey> = [
-            .isDirectoryKey,
-            .isPackageKey,
-            .isHiddenKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-            .localizedTypeDescriptionKey,
-            .creationDateKey,
-            .contentAccessDateKey,
-        ]
         let options: FileManager.DirectoryEnumerationOptions = showHidden ? [] : [.skipsHiddenFiles]
         let children = try FileManager.default.contentsOfDirectory(
             at: url,
@@ -24,6 +25,16 @@ public enum DirectoryScanner {
             guard let item = item(at: child, keys: keys) else { return nil }
             return ignore.ignores(item.url, isDirectory: item.isDirectory) ? nil : item
         }
+    }
+
+    /// Every child, including hidden names. The caller decides what to skip.
+    public static func children(of url: URL) throws -> [FileItem] {
+        let found = try FileManager.default.contentsOfDirectory(
+            at: url,
+            includingPropertiesForKeys: Array(keys),
+            options: []
+        )
+        return found.compactMap { item(at: $0, keys: keys) }
     }
 
     private static func item(at url: URL, keys: Set<URLResourceKey>) -> FileItem? {

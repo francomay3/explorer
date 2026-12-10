@@ -32,6 +32,17 @@
 "Address" = "Dirección";
 "Search" = "Buscar";
 "Regex" = "Regex";
+"Advanced search" = "Búsqueda avanzada";
+"Search query" = "Consulta";
+"Root directory" = "Directorio raíz";
+"Search subdirectories" = "Buscar en subdirectorios";
+"Include" = "Incluir";
+"Exclude" = "Excluir";
+"Hidden directories" = "Directorios ocultos";
+"System directories" = "Directorios del sistema";
+"Search inside files" = "Buscar dentro de los archivos";
+"Searching…" = "Buscando…";
+"Stop" = "Detener";
 "No matching items" = "No hay elementos que coincidan";
 "That regular expression isn't valid." = "Esa expresión regular no es válida.";
 "Full Disk Access" = "Acceso total al disco";
