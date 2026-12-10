@@ -99,8 +99,15 @@ final class AdvancedSearchWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func resize() {
-        let height = form.preferredHeight(width: 440)
-        window?.setContentSize(NSSize(width: 440, height: height))
+        let height = form.fittedHeight()
+        guard let window else { return }
+        window.setContentSize(NSSize(width: 440, height: height))
+        // A taller content view is clipped, which leaves the popup blank.
+        if let content = window.contentView, abs(content.bounds.height - height) > 0.5 {
+            content.setFrameSize(NSSize(width: 440, height: height))
+        }
+        form.needsLayout = true
+        form.layoutSubtreeIfNeeded()
     }
 }
 
@@ -122,8 +129,6 @@ final class AdvancedSearchForm: NSView {
     let searchButton = NSButton(title: L10n.search, target: nil, action: nil)
 
     var showsPatterns = false
-
-    override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -171,29 +176,43 @@ final class AdvancedSearchForm: NSView {
         needsLayout = true
     }
 
-    func preferredHeight(width: CGFloat) -> CGFloat {
-        frame = NSRect(x: 0, y: 0, width: width, height: 800)
-        layout()
-        return searchButton.frame.maxY + 16
+    func fittedHeight() -> CGFloat {
+        var y = Metrics.pad
+        func label() { y += Metrics.label + Metrics.labelGap }
+        func field() { y += Metrics.field + Metrics.fieldGap }
+        func check() { y += Metrics.check + Metrics.checkGap }
+        label(); field(); check()
+        label(); field(); check()
+        if showsPatterns {
+            label(); field()
+            label(); field()
+        }
+        check(); check(); check()
+        if !errorLabel.isHidden { y += Metrics.error + Metrics.labelGap }
+        y += Metrics.button + Metrics.pad
+        return y
     }
 
     override func layout() {
         super.layout()
         let width = bounds.width
-        var y: CGFloat = 16
+        var top = bounds.height - Metrics.pad
         func placeLabel(_ label: NSTextField) {
             label.isHidden = false
-            label.frame = NSRect(x: 16, y: y, width: width - 32, height: 16)
-            y += 20
+            top -= Metrics.label
+            label.frame = NSRect(x: Metrics.pad, y: top, width: width - Metrics.pad * 2, height: Metrics.label)
+            top -= Metrics.labelGap
         }
         func placeField(_ field: NSTextField) {
             field.isHidden = false
-            field.frame = NSRect(x: 16, y: y, width: width - 32, height: 24)
-            y += 32
+            top -= Metrics.field
+            field.frame = NSRect(x: Metrics.pad, y: top, width: width - Metrics.pad * 2, height: Metrics.field)
+            top -= Metrics.fieldGap
         }
         func placeCheck(_ check: NSButton) {
-            check.frame = NSRect(x: 16, y: y, width: width - 32, height: 18)
-            y += 26
+            top -= Metrics.check
+            check.frame = NSRect(x: Metrics.pad, y: top, width: width - Metrics.pad * 2, height: Metrics.check)
+            top -= Metrics.checkGap
         }
         placeLabel(queryLabel)
         placeField(queryField)
@@ -215,11 +234,25 @@ final class AdvancedSearchForm: NSView {
         placeCheck(systemCheck)
         placeCheck(filesCheck)
         if !errorLabel.isHidden {
-            errorLabel.frame = NSRect(x: 16, y: y, width: width - 32, height: 16)
-            y += 22
+            top -= Metrics.error
+            errorLabel.frame = NSRect(x: Metrics.pad, y: top, width: width - Metrics.pad * 2, height: Metrics.error)
+            top -= Metrics.labelGap
         }
         searchButton.sizeToFit()
         let buttonWidth = max(searchButton.frame.width + 20, 84)
-        searchButton.frame = NSRect(x: width - 16 - buttonWidth, y: y, width: buttonWidth, height: 26)
+        top -= Metrics.button
+        searchButton.frame = NSRect(x: width - Metrics.pad - buttonWidth, y: top, width: buttonWidth, height: Metrics.button)
     }
+}
+
+private enum Metrics {
+    static let pad: CGFloat = 16
+    static let label: CGFloat = 16
+    static let labelGap: CGFloat = 4
+    static let field: CGFloat = 24
+    static let fieldGap: CGFloat = 8
+    static let check: CGFloat = 18
+    static let checkGap: CGFloat = 8
+    static let error: CGFloat = 16
+    static let button: CGFloat = 26
 }
