@@ -120,6 +120,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
     // Back and Forward return to the page as it was left.
     // Up opens the parent with the folder just left selected. Opening a folder starts clean.
     @objc func goBack(_ sender: Any?) {
+        if content.showingSearch {
+            endAdvancedSearch()
+            if window?.isVisible == true {
+                window?.makeFirstResponder(content.keyView)
+            }
+            return
+        }
         restoreOnArrival = store.snapshot.canGoBack
         store.back()
     }
@@ -357,7 +364,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         let urls = actedURLs()
         switch item.action {
         case #selector(goBack(_:)):
-            return snapshot.canGoBack
+            return content.showingSearch || snapshot.canGoBack
         case #selector(goForward(_:)):
             return snapshot.canGoForward
         case #selector(goUp(_:)):
@@ -714,9 +721,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         if tree.startsCollapsed, !Paths.same(snapshot.url, launchURL) {
             tree.startsCollapsed = false
         }
-        updatePathField(snapshot.url)
-        window?.title = FileManager.default.displayName(atPath: snapshot.url.path)
-        window?.representedURL = snapshot.url
+        syncLocationChrome()
         window?.toolbar?.validateVisibleItems()
 
         if snapshot.showHidden != tree.showsHidden {
@@ -839,7 +844,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            pathField.stringValue = store.snapshot.url.path
+            pathField.stringValue = content.showingSearch ? "" : store.snapshot.url.path
             window?.makeFirstResponder(content.keyView)
             return true
         }
@@ -853,7 +858,25 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
 
     func controlTextDidEndEditing(_ obj: Notification) {
         guard (obj.object as? NSTextField) === pathField, !committingPath else { return }
-        pathField.stringValue = store.snapshot.url.path
+        pathField.stringValue = content.showingSearch ? "" : store.snapshot.url.path
+    }
+
+    /// Search results are not the open folder, so the address bar and window title stay clear of that path.
+    private func syncLocationChrome() {
+        if content.showingSearch {
+            let editing = pathField.currentEditor() != nil && window?.firstResponder === pathField.currentEditor()
+            if !editing {
+                pathField.stringValue = ""
+            }
+            displayedURL = nil
+            window?.title = L10n.advancedSearch
+            window?.representedURL = nil
+            return
+        }
+        let url = store.snapshot.url
+        updatePathField(url)
+        window?.title = FileManager.default.displayName(atPath: url.path)
+        window?.representedURL = url
     }
 
     private func updatePathField(_ url: URL) {
@@ -882,6 +905,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         } else if let parent = Paths.parent(of: url) {
             selectAfterLoad = url
             store.open(parent)
+        }
+        if content.showingSearch {
+            pathField.stringValue = ""
         }
     }
 
@@ -1043,6 +1069,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         content.showSearchResults()
         let ready = searchCounts.readyCount(for: request) != nil
         content.searchResults.begin(query: request.query, root: request.root, showsPercent: ready)
+        syncLocationChrome()
+        window?.toolbar?.validateVisibleItems()
         if window?.isVisible == true {
             window?.makeFirstResponder(content.keyView)
         }
@@ -1065,6 +1093,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         advancedSearchSession?.stop()
         advancedSearchSession = nil
         content.hideSearchResults()
+        syncLocationChrome()
+        window?.toolbar?.validateVisibleItems()
     }
 
     private func offerFullDiskAccess(becauseBlocked: Bool = false) {
