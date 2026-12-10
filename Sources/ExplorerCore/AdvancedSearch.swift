@@ -200,6 +200,9 @@ public final class AdvancedSearch {
 
     public init() {}
 
+    /// Tests pause the parallel count here so a match can arrive before the total is known.
+    public var beforeCountWalk: (() -> Void)?
+
     public static func isValid(_ request: AdvancedSearchRequest) -> Bool {
         let query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !request.regex || query.isEmpty { return true }
@@ -222,30 +225,49 @@ public final class AdvancedSearch {
         lock.lock()
         stopped = false
         lock.unlock()
+        let ready = counts.countForSearch(request, refresh: { trustAnyAge in
+            AdvancedSearch().collectCounts(request, cachedChild: { url in
+                counts.cachedChild(url, request: request, trustAnyAge: trustAnyAge)
+            }, honorStop: false)
+        })
+        let progress = SearchProgress()
+        let publish: (Int) -> Void = { percent in
+            DispatchQueue.main.async { onProgress(percent) }
+        }
+        if let ready, let percent = progress.noteTotal(ready) {
+            publish(percent)
+        }
         queue.async { [weak self] in
             guard let self else { return }
-            let total = self.resolvedFileCount(request, counts: counts)
-            if self.isStopped || total == nil {
+            if self.isStopped {
+                progress.markFinished()
                 DispatchQueue.main.async { onFinish() }
                 return
             }
-            let found = total ?? 0
             var checked = 0
-            var reported = -1
-            let publish: (Int) -> Void = { percent in
-                if percent == reported { return }
-                reported = percent
-                DispatchQueue.main.async { onProgress(percent) }
+            if let percent = progress.noteChecked(checked) {
+                publish(percent)
             }
-            publish(0)
             self.run(request, onFileChecked: {
                 checked += 1
-                let percent = found == 0 ? 0 : min(100, checked * 100 / found)
-                publish(percent)
+                if let percent = progress.noteChecked(checked) {
+                    publish(percent)
+                }
             }, onMatch: { item in
                 DispatchQueue.main.async { onMatch(item) }
             })
+            progress.markFinished()
             DispatchQueue.main.async { onFinish() }
+        }
+        guard ready == nil else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            self.beforeCountWalk?()
+            guard !self.isStopped else { return }
+            guard let total = self.recount(request, counts: counts) else { return }
+            if let percent = progress.noteTotal(total) {
+                publish(percent)
+            }
         }
     }
 
@@ -296,7 +318,7 @@ public final class AdvancedSearch {
         return folders
     }
 
-    /// A stored total when this folder was counted under the same rules, otherwise a fresh count that is stored.
+    /// A stored total younger than 7 days, otherwise a recount that is stored.
     public func resolvedFileCount(_ request: AdvancedSearchRequest, counts: SearchCountIndex) -> Int? {
         if let stored = counts.countForSearch(request, refresh: { trustAnyAge in
             AdvancedSearch().collectCounts(request, cachedChild: { url in
@@ -305,9 +327,16 @@ public final class AdvancedSearch {
         }) {
             return stored
         }
-        guard let measured = collectCounts(request, cachedChild: { _ in nil }, honorStop: true) else { return nil }
+        return recount(request, counts: counts)
+    }
+
+    /// Counts this folder again. Children younger than 7 days are reused. `nil` when the walk was stopped.
+    private func recount(_ request: AdvancedSearchRequest, counts: SearchCountIndex) -> Int? {
+        guard let measured = collectCounts(request, cachedChild: { url in
+            counts.cachedChild(url, request: request, trustAnyAge: false)
+        }, honorStop: true) else { return nil }
         counts.store(request, folders: measured)
-        return measured[FolderSizeIndex.cacheKey(for: request.root)]
+        return measured[FolderSizeIndex.cacheKey(for: request.root)] ?? 0
     }
 
     public func run(_ request: AdvancedSearchRequest, onMatch: (FileItem) -> Void) {
@@ -401,5 +430,42 @@ public final class AdvancedSearch {
         if base == "/" { return String(path.dropFirst()) }
         guard path.hasPrefix(base + "/") else { return url.lastPathComponent }
         return String(path.dropFirst(base.count + 1))
+    }
+}
+
+/// Files checked against a total that may arrive while the search is already running.
+private final class SearchProgress {
+    private let lock = NSLock()
+    private var total: Int?
+    private var checked = 0
+    private var finished = false
+    private var reported = -1
+
+    func noteTotal(_ total: Int) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        self.total = total
+        return publishLocked()
+    }
+
+    func noteChecked(_ checked: Int) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        self.checked = checked
+        return publishLocked()
+    }
+
+    func markFinished() {
+        lock.lock()
+        finished = true
+        lock.unlock()
+    }
+
+    private func publishLocked() -> Int? {
+        guard !finished, let total else { return nil }
+        let percent = total == 0 ? 0 : min(100, checked * 100 / total)
+        if percent == reported { return nil }
+        reported = percent
+        return percent
     }
 }

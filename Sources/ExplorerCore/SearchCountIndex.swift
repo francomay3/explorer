@@ -22,11 +22,11 @@ public struct SearchCountRecord: Equatable {
 
 /// Stored file counts for advanced search, one row per folder and rule set.
 ///
-/// A folder with a stored count is used immediately, the same way a folder weight is.
-/// Within 15 minutes it is left alone. Until 7 days the stored count is shown and a
-/// background pass re-lists the folder, reusing each cached child however old. After
-/// that the stored count is still shown, and the background pass rewalks children
-/// older than 7 days. The refreshed number is what the next search uses.
+/// A count younger than 7 days is ready to show. Within 15 minutes it is left alone.
+/// Until 7 days the stored count is shown and a background pass re-lists the folder,
+/// reusing each cached child however old. That refreshed number is what the next search uses.
+/// A missing count, or one older than 7 days, is not ready: the search recounts it and
+/// shows a percent only after that walk finishes.
 public final class SearchCountIndex {
     public var performsWorkInline = false
     public var now: () -> Date = { Date() }
@@ -83,6 +83,13 @@ public final class SearchCountIndex {
         record(for: request.root, request: request)?.count
     }
 
+    /// A stored total younger than 7 days. Older totals have to be counted again.
+    public func readyCount(for request: AdvancedSearchRequest) -> Int? {
+        guard let stored = record(for: request.root, request: request) else { return nil }
+        guard now().timeIntervalSince(stored.computedAt) < FolderSizePolicy.staleAfter else { return nil }
+        return stored.count
+    }
+
     public func record(for url: URL, request: AdvancedSearchRequest) -> SearchCountRecord? {
         let key = Self.storageKey(for: url, request: request)
         lock.lock()
@@ -112,8 +119,9 @@ public final class SearchCountIndex {
         return nil
     }
 
-    /// The count to show for this search. A stored count is returned as it is, and a stale one is refreshed for next time.
-    /// `nil` means nothing is stored, so the caller counts and then `store`.
+    /// The count to show now. A total younger than 7 days is returned as stored.
+    /// From 15 minutes until 7 days a background pass refreshes it for the next search.
+    /// `nil` means nothing usable is stored, so the caller counts and then `store`.
     public func countForSearch(
         _ request: AdvancedSearchRequest,
         refresh: @escaping (_ trustAnyAge: Bool) -> [String: Int]?
@@ -131,8 +139,7 @@ public final class SearchCountIndex {
             scheduleRefresh(key: key, trustAnyAge: true, refresh: refresh)
             return count
         case .stale:
-            scheduleRefresh(key: key, trustAnyAge: false, refresh: refresh)
-            return count
+            return nil
         }
     }
 

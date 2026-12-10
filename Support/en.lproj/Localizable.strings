@@ -41,7 +41,7 @@
 "Hidden directories" = "Hidden directories";
 "System directories" = "System directories";
 "Search inside files" = "Search inside files";
-"Counting \"%@\" in %@" = "Counting \"%@\" in %@";
+"Searching \"%@\" in %@" = "Searching \"%@\" in %@";
 "Searching \"%@\" in %@ — %d%%" = "Searching \"%@\" in %@ — %d%%";
 "Stop" = "Stop";
 "No matching items" = "No matching items";

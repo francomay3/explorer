@@ -29,6 +29,7 @@ enum ExplorerCoreTests {
             ("folder filter", testFolderFilterStaysInTheOpenFolder),
             ("advanced search", testAdvancedSearch),
             ("search count cache", testSearchCountCacheReusesFolders),
+            ("search starts with the count", testSearchDoesNotWaitForTheCount),
             ("ignore rules", testIgnoreRulesFollowTheGitignoreFormat),
             ("column layouts", testColumnLayoutsAreSavedPerFolderAndFollowRenames),
             ("sort by new columns", testSortByExtensionAndPermissions),
@@ -552,16 +553,25 @@ private func testSearchCountCacheReusesFolders() throws {
 
     let old = root.appendingPathComponent("old", isDirectory: true)
     let oldChild = old.appendingPathComponent("nested", isDirectory: true)
+    let kept = old.appendingPathComponent("kept", isDirectory: true)
     try FileManager.default.createDirectory(at: oldChild, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
     try "d".write(to: oldChild.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
     try "e".write(to: old.appendingPathComponent("loose.txt"), atomically: true, encoding: .utf8)
+    try "f".write(to: kept.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
     let oldRequest = request(old, query: "", subdirs: true, include: "", exclude: "")
+    let keptStamp = clock.addingTimeInterval(-60 * 60)
     counts.remember(url: oldChild, request: oldRequest, count: 5000, computedAt: clock.addingTimeInterval(-8 * 24 * 60 * 60))
-    counts.remember(url: old, request: oldRequest, count: 9, computedAt: clock.addingTimeInterval(-8 * 24 * 60 * 60))
-    let stale = try unwrap(search.resolvedFileCount(oldRequest, counts: counts), "stale count")
-    try expectEqual(stale, 9, "a stale count is shown while it is refreshed")
-    try expectEqual(counts.record(for: oldChild, request: oldRequest)?.count, 1, "a stale child is walked")
-    try expectEqual(counts.record(for: old, request: oldRequest)?.count, 2, "a stale parent picks up the walked child")
+    counts.remember(url: kept, request: oldRequest, count: 7, computedAt: keptStamp)
+    counts.remember(url: old, request: oldRequest, count: 40, computedAt: clock.addingTimeInterval(-8 * 24 * 60 * 60))
+    try expect(counts.readyCount(for: oldRequest) == nil, "a count older than 7 days is not ready")
+    let recounted = try unwrap(search.resolvedFileCount(oldRequest, counts: counts), "recount")
+    try expectEqual(recounted, 9, "a count older than 7 days is recounted")
+    try expectEqual(counts.record(for: oldChild, request: oldRequest)?.count, 1, "a child older than 7 days is walked")
+    try expectEqual(counts.record(for: kept, request: oldRequest)?.count, 7, "a younger child is reused")
+    try expectEqual(counts.record(for: kept, request: oldRequest)?.computedAt, keptStamp, "a reused child keeps its stamp")
+    try expectEqual(counts.record(for: old, request: oldRequest)?.count, 9, "the recounted parent replaces the stale total")
+    try expectEqual(counts.readyCount(for: oldRequest), 9, "the recounted total is ready")
 
     counts.remember(url: root, request: request(root, query: "", subdirs: true, include: "", exclude: ""), count: 42, computedAt: clock)
     index = nil
@@ -571,6 +581,82 @@ private func testSearchCountCacheReusesFolders() throws {
         42,
         "the count survives a relaunch"
     )
+}
+
+private func testSearchDoesNotWaitForTheCount() throws {
+    let root = try makeTemp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let counts = SearchCountIndex(databaseURL: root.appendingPathComponent("counts.sqlite"))
+    let folder = root.appendingPathComponent("folder", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try "a".write(to: folder.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+    try "b".write(to: folder.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+    let wanted = request(folder, query: "a", subdirs: true, include: "", exclude: "")
+
+    let hold = DispatchSemaphore(value: 0)
+    let gate = NSLock()
+    var held = false
+    var matched = false
+    var sawPercent = false
+    var finished = false
+    let search = AdvancedSearch()
+    search.beforeCountWalk = {
+        gate.lock()
+        held = true
+        gate.unlock()
+        hold.wait()
+    }
+    search.start(wanted, counts: counts, onProgress: { _ in
+        gate.lock()
+        sawPercent = true
+        gate.unlock()
+    }, onMatch: { _ in
+        gate.lock()
+        matched = true
+        gate.unlock()
+    }, onFinish: {
+        gate.lock()
+        finished = true
+        gate.unlock()
+    })
+    defer { hold.signal() }
+
+    func state() -> (held: Bool, matched: Bool, sawPercent: Bool, finished: Bool) {
+        gate.lock()
+        defer { gate.unlock() }
+        return (held, matched, sawPercent, finished)
+    }
+    let reported = pump {
+        let now = state()
+        return now.held && now.matched
+    }
+    try expect(reported, "a match is shown while the count walk is still waiting")
+    try expect(!state().sawPercent, "the percent stays hidden until the count exists")
+    hold.signal()
+    let done = pump {
+        state().finished && counts.record(for: folder, request: wanted) != nil
+    }
+    try expect(done, "the search finishes and the count is stored")
+
+    var countedAgain = false
+    let again = AdvancedSearch()
+    again.beforeCountWalk = { countedAgain = true }
+    var firstPercent: Int?
+    var againFinished = false
+    again.start(wanted, counts: counts, onProgress: { percent in
+        if firstPercent == nil { firstPercent = percent }
+    }, onMatch: { _ in }, onFinish: { againFinished = true })
+    try expect(pump { againFinished }, "a cached search finishes")
+    try expect(!countedAgain, "a count younger than 7 days is not walked again")
+    try expectEqual(firstPercent, 0, "a ready count shows the percent immediately")
+}
+
+private func pump(_ predicate: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(2)
+    while !predicate(), Date() < deadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+    }
+    return predicate()
 }
 
 private func request(

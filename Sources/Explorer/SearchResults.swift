@@ -51,21 +51,24 @@ final class SearchResultsController: NSObject, NSTableViewDataSource, NSTableVie
 
     private var statusQuery = ""
     private var statusRoot = ""
+    private var running = false
 
-    func begin(query: String, root: URL, counting: Bool) {
+    func begin(query: String, root: URL, showsPercent: Bool) {
         self.root = root.standardized
         items = []
         tableView.reloadData()
         statusQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         statusRoot = root.path
-        if counting {
-            view.showCounting(query: statusQuery, root: statusRoot)
-        } else {
+        running = true
+        if showsPercent {
             view.showSearching(query: statusQuery, root: statusRoot, percent: 0)
+        } else {
+            view.showSearching(query: statusQuery, root: statusRoot)
         }
     }
 
     func showProgress(_ percent: Int) {
+        guard running else { return }
         view.showSearching(query: statusQuery, root: statusRoot, percent: percent)
     }
 
@@ -75,6 +78,7 @@ final class SearchResultsController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func finish() {
+        running = false
         view.setRunning(false, count: items.count)
     }
 
@@ -138,9 +142,9 @@ final class SearchResultsView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func showCounting(query: String, root: String) {
+    func showSearching(query: String, root: String) {
         stopButton.isEnabled = true
-        statusField.stringValue = L10n.counting(query: query, root: root)
+        statusField.stringValue = L10n.searching(query: query, root: root)
     }
 
     func showSearching(query: String, root: String, percent: Int) {

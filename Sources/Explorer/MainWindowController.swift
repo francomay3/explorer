@@ -1041,8 +1041,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         advancedSearchSession = session
         let token = advancedSearchToken
         content.showSearchResults()
-        let cached = searchCounts.storedCount(for: request) != nil
-        content.searchResults.begin(query: request.query, root: request.root, counting: !cached)
+        let ready = searchCounts.readyCount(for: request) != nil
+        content.searchResults.begin(query: request.query, root: request.root, showsPercent: ready)
         if window?.isVisible == true {
             window?.makeFirstResponder(content.keyView)
         }
