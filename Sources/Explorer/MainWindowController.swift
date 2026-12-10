@@ -1039,7 +1039,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSSplit
         advancedSearchSession = session
         let token = advancedSearchToken
         content.showSearchResults()
-        content.searchResults.start(root: request.root)
+        content.searchResults.start(query: request.query, root: request.root)
         if window?.isVisible == true {
             window?.makeFirstResponder(content.keyView)
         }

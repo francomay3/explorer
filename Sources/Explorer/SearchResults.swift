@@ -49,11 +49,12 @@ final class SearchResultsController: NSObject, NSTableViewDataSource, NSTableVie
         view.setRunning(false)
     }
 
-    func start(root: URL) {
+    func start(query: String, root: URL) {
         self.root = root.standardized
         items = []
         tableView.reloadData()
-        view.setRunning(true)
+        let shown = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        view.setRunning(true, query: shown, root: root.path)
     }
 
     func append(_ item: FileItem) {
@@ -125,10 +126,10 @@ final class SearchResultsView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func setRunning(_ running: Bool, count: Int = 0) {
+    func setRunning(_ running: Bool, query: String = "", root: String = "", count: Int = 0) {
         stopButton.isEnabled = running
         if running {
-            statusField.stringValue = L10n.searching
+            statusField.stringValue = L10n.searching(query: query, root: root)
         } else if count == 0 {
             statusField.stringValue = L10n.noMatches
         } else {
