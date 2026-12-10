@@ -43,7 +43,7 @@ final class ImagePreviewBrowser: NSObject, NSCollectionViewDataSource, NSCollect
         view.collection.backgroundColors = [.clear]
         view.collection.usesScrollViewBackground = true
         view.collection.setDraggingSourceOperationMask(.move, forLocal: true)
-        view.collection.setDraggingSourceOperationMask(.move, forLocal: false)
+        view.collection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         view.scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
             self,

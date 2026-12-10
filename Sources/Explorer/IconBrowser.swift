@@ -263,7 +263,7 @@ final class IconBrowser: NSObject, NSCollectionViewDataSource, NSCollectionViewD
         }
         collection.onSelectionChange = { [weak self] in self?.onSelectionChange?() }
         collection.setDraggingSourceOperationMask(.move, forLocal: true)
-        collection.setDraggingSourceOperationMask(.move, forLocal: false)
+        collection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
 
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true

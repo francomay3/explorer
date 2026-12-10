@@ -528,7 +528,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         tableView.delegate = self
         tableView.unregisterDraggedTypes()
         tableView.setDraggingSourceOperationMask(.move, forLocal: true)
-        tableView.setDraggingSourceOperationMask(.move, forLocal: false)
+        tableView.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
 
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
